@@ -1,8 +1,6 @@
 import { createSlice } from '@reduxjs/toolkit';
 import { saveRecord, getRecords, deleteRecord } from './technical-operations';
 
-const MAX_SEGMENTS = 200;
-
 const initialState = {
   error: '',
   message: '',
@@ -36,13 +34,9 @@ const technical = createSlice({
   reducers: {
     pushTranscript: (store, action) => {
       store.transcriptArr.push(String(action.payload));
-      if (store.transcriptArr.length > MAX_SEGMENTS)
-        store.transcriptArr.shift();
     },
     pushTranslation: (store, action) => {
       store.translationArr.push(String(action.payload));
-      if (store.translationArr.length > MAX_SEGMENTS)
-        store.translationArr.shift();
     },
     upsertSourceSegment: (store, action) => {
       const id = String(action.payload?.id || '');
@@ -58,15 +52,8 @@ const technical = createSlice({
         store.segments.push({ id, source, target: null });
       }
 
-      if (store.segments.length > MAX_SEGMENTS) {
-        store.segments = store.segments.slice(-MAX_SEGMENTS);
-      }
-
       // Keep legacy arrays derived from pairs (never used for linking).
-      store.transcriptArr = store.segments
-        .map(s => s.source)
-        .filter(Boolean)
-        .slice(-MAX_SEGMENTS);
+      store.transcriptArr = store.segments.map(s => s.source).filter(Boolean);
     },
     /**
      * Full pair upsert - source + target bound by the same id.
@@ -95,18 +82,8 @@ const technical = createSlice({
         });
       }
 
-      if (store.segments.length > MAX_SEGMENTS) {
-        store.segments = store.segments.slice(-MAX_SEGMENTS);
-      }
-
-      store.transcriptArr = store.segments
-        .map(s => s.source)
-        .filter(Boolean)
-        .slice(-MAX_SEGMENTS);
-      store.translationArr = store.segments
-        .map(s => s.target)
-        .filter(Boolean)
-        .slice(-MAX_SEGMENTS);
+      store.transcriptArr = store.segments.map(s => s.source).filter(Boolean);
+      store.translationArr = store.segments.map(s => s.target).filter(Boolean);
     },
     clearLocalTexts: store => {
       store.transcriptArr = [];

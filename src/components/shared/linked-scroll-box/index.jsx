@@ -60,7 +60,28 @@ const LinkedScrollBox = ({
   const spanRefs = useRef(new Map());
   const stickToBottomRef = useRef(followLive);
   const prevCountRef = useRef(0);
+  const ignoreScrollRef = useRef(false);
+  const hadActiveRef = useRef(false);
   const [copied, setCopied] = useState(false);
+
+  const scrollToLatest = () => {
+    const box = boxRef.current;
+    if (!box) return;
+    const usable = Array.isArray(segments)
+      ? segments.filter(s => s?.text?.trim())
+      : [];
+    const last = usable[usable.length - 1];
+    const node = last?.id ? spanRefs.current.get(String(last.id)) : null;
+    ignoreScrollRef.current = true;
+    if (node) {
+      scrollChildIntoBox(box, node, { block: 'start' });
+    } else {
+      box.scrollTop = box.scrollHeight;
+    }
+    requestAnimationFrame(() => {
+      ignoreScrollRef.current = false;
+    });
+  };
 
   const hasText = Array.isArray(segments) && segments.some(s => s?.text?.trim());
 
@@ -71,7 +92,7 @@ const LinkedScrollBox = ({
 
   const onScroll = () => {
     const el = boxRef.current;
-    if (!el) return;
+    if (!el || ignoreScrollRef.current) return;
     stickToBottomRef.current =
       el.scrollTop + el.clientHeight >= el.scrollHeight - 10;
   };
@@ -88,22 +109,26 @@ const LinkedScrollBox = ({
 
     if (!followLive || !grew || !stickToBottomRef.current) return;
 
-    const box = boxRef.current;
     requestAnimationFrame(() => {
-      if (!box) return;
-      const last = usable[count - 1];
-      const node = last?.id ? spanRefs.current.get(String(last.id)) : null;
-      if (node) {
-        scrollChildIntoBox(box, node, { block: 'start' });
-      } else {
-        box.scrollTop = box.scrollHeight;
-      }
+      scrollToLatest();
     });
   }, [segments, followLive]);
 
   // Pair sync: scroll only this box to the active sentence.
   useEffect(() => {
-    if (!activeId) return;
+    if (!activeId) {
+      const resumeLive = followLive && hadActiveRef.current;
+      hadActiveRef.current = false;
+      // Hover ended during live recording: follow the newest sentence again.
+      if (!resumeLive) return undefined;
+      stickToBottomRef.current = true;
+      const frame = requestAnimationFrame(() => {
+        scrollToLatest();
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+
+    hadActiveRef.current = true;
 
     // Hover/click means the user is browsing - pause live stick-to-bottom.
     stickToBottomRef.current = false;
@@ -174,7 +199,12 @@ const LinkedScrollBox = ({
               }
 
               return (
-                <span key={id}>
+                <span
+                  key={id}
+                  onMouseLeave={() => {
+                    if (followLive) onActivate?.(null);
+                  }}
+                >
                   {space}
                   <span
                     ref={node => setSpanRef(id, node)}
