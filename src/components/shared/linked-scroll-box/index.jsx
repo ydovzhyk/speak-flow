@@ -8,32 +8,57 @@ import LoaderDots from '../loader-dots';
 import PanelActionButton from '../panel-action-button';
 
 /** Scroll a child into view inside `box` only - never touch ancestor scrollers. */
-const scrollChildIntoBox = (box, node, { block = 'nearest', smooth = false } = {}) => {
-  if (!box || !node) return;
+const PAIR_SCROLL_MS = 850;
+
+const easeInOut = t =>
+  t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+const scrollDeltaFor = (box, node, block = 'nearest') => {
+  if (!box || !node) return 0;
 
   const boxRect = box.getBoundingClientRect();
   const nodeRect = node.getBoundingClientRect();
-  const behavior = smooth ? 'smooth' : 'auto';
 
   if (block === 'start') {
-    box.scrollBy({
-      top: nodeRect.top - boxRect.top - 8,
-      behavior,
-    });
-    return;
+    return nodeRect.top - boxRect.top - 8;
   }
 
   if (nodeRect.top < boxRect.top + 8) {
-    box.scrollBy({
-      top: nodeRect.top - boxRect.top - 8,
-      behavior,
-    });
-  } else if (nodeRect.bottom > boxRect.bottom - 8) {
-    box.scrollBy({
-      top: nodeRect.bottom - boxRect.bottom + 8,
-      behavior,
-    });
+    return nodeRect.top - boxRect.top - 8;
   }
+  if (nodeRect.bottom > boxRect.bottom - 8) {
+    return nodeRect.bottom - boxRect.bottom + 8;
+  }
+  return 0;
+};
+
+const scrollChildIntoBox = (box, node, { block = 'nearest' } = {}) => {
+  const delta = scrollDeltaFor(box, node, block);
+  if (!delta) return;
+  box.scrollBy({ top: delta, behavior: 'auto' });
+};
+
+const animateScrollBy = (box, delta, duration, frameRef) => {
+  if (!box || !delta) return;
+  if (frameRef.current) cancelAnimationFrame(frameRef.current);
+
+  const start = box.scrollTop;
+  const max = Math.max(0, box.scrollHeight - box.clientHeight);
+  const target = Math.max(0, Math.min(max, start + delta));
+  const dist = target - start;
+  if (Math.abs(dist) < 1) return;
+
+  const startedAt = performance.now();
+  const step = now => {
+    const progress = Math.min(1, (now - startedAt) / duration);
+    box.scrollTop = start + dist * easeInOut(progress);
+    if (progress < 1) {
+      frameRef.current = requestAnimationFrame(step);
+    } else {
+      frameRef.current = null;
+    }
+  };
+  frameRef.current = requestAnimationFrame(step);
 };
 
 /**
@@ -62,6 +87,7 @@ const LinkedScrollBox = ({
   const prevCountRef = useRef(0);
   const ignoreScrollRef = useRef(false);
   const hadActiveRef = useRef(false);
+  const pairScrollFrameRef = useRef(null);
   const [copied, setCopied] = useState(false);
 
   const scrollToLatest = () => {
@@ -137,18 +163,32 @@ const LinkedScrollBox = ({
       const node = spanRefs.current.get(String(activeId));
       const box = boxRef.current;
       if (!node || !box) return false;
-      scrollChildIntoBox(box, node, { block: 'nearest', smooth: true });
+      const delta = scrollDeltaFor(box, node, 'nearest');
+      animateScrollBy(box, delta, PAIR_SCROLL_MS, pairScrollFrameRef);
       return true;
     };
 
     // First paint may not have laid out yet - retry briefly.
-    if (run()) return undefined;
+    if (run()) {
+      return () => {
+        if (pairScrollFrameRef.current) {
+          cancelAnimationFrame(pairScrollFrameRef.current);
+          pairScrollFrameRef.current = null;
+        }
+      };
+    }
     let tries = 0;
     const id = window.setInterval(() => {
       tries += 1;
       if (run() || tries >= 10) window.clearInterval(id);
     }, 50);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      if (pairScrollFrameRef.current) {
+        cancelAnimationFrame(pairScrollFrameRef.current);
+        pairScrollFrameRef.current = null;
+      }
+    };
   }, [activeId]);
 
   const handleCopy = async () => {
